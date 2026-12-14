@@ -1,0 +1,12 @@
+{
+  "name": "musicos-app-servidor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Aplicativo para Músicos com login e sincronização",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}
