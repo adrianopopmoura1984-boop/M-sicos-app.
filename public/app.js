@@ -2,6 +2,7 @@
 const $=id=>document.getElementById(id);
 let lib=JSON.parse(JSON.stringify(window.SEED));
 let editingId=null, currentListId=null, stageIds=[], stageIdx=0, fontSize=24, transpose=0, saveTimer=null;
+let currentView='home', stageOrigin='home';
 const uid=()=> 'x'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 function toast(m){const t=$("toast");t.textContent=m;t.style.display="block";setTimeout(()=>t.style.display="none",2600);}
 function esc(s){return String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
@@ -29,11 +30,11 @@ function transposeBody(body,s){
 async function loadLib(){
   if(window.APP_MODE==="offline"){
     try{const raw=localStorage.getItem("musicos_offline_v1"); if(raw) lib=JSON.parse(raw); else saveLib(true);}catch(e){}
-    $("modeLabel").textContent="Versão offline neste aparelho • salva no navegador";
-    render();
+    $("modeLabel").textContent="Repertório e pedal • versão offline neste aparelho";
+    render();showView("home");
   }else{
-    $("modeLabel").textContent="Versão com login • sincroniza celular e computador";
-    const r=await fetch("/api/me"); if(r.ok){const d=await r.json(); lib=d.library; $("btnLogout").classList.remove("hidden"); render();}
+    $("modeLabel").textContent="Repertório e pedal";
+    const r=await fetch("/api/me"); if(r.ok){const d=await r.json(); lib=d.library; $("btnLogout").classList.remove("hidden"); render(); showView("home");}
     else $("login").classList.remove("hidden");
   }
 }
@@ -54,12 +55,14 @@ function render(){
   const q=($("search").value||"").toLowerCase();
   $("songList").innerHTML=lib.songs.filter(s=>(s.title+" "+s.artist).toLowerCase().includes(q))
     .map(s=>`<div class="card"><div><b>${esc(s.title)}</b><div class="muted">${esc(s.artist)}${s.musicalKey?" • Tom "+esc(s.musicalKey):""}${s.notes?" • "+esc(s.notes):""}</div></div>
-    <div class="row"><button class="sec" onclick="openStage(['${s.id}'],0)">Palco</button><button onclick="editSong('${s.id}')">Editar</button></div></div>`).join("")
+    <div class="row"><button class="sec" onclick="openStage(['${s.id}'],0,'songs')">Palco</button><button onclick="editSong('${s.id}')">Editar</button></div></div>`).join("")
     ||'<p class="muted">Nenhuma música ainda. Toque em + Nova.</p>';
   $("listList").innerHTML=lib.setlists.map(l=>`<div class="card"><div><b>${esc(l.name)}</b><div class="muted">${l.songIds.length} música(s)</div></div>
     <div class="row"><button onclick="openStageList('${l.id}')">▶ Modo Palco</button><button class="sec" onclick="selectList('${l.id}')">Montar</button></div></div>`).join("");
   renderListDetail();
   $("status").textContent=lib.songs.length+" música(s) no repertório • "+lib.setlists.length+" lista(s)";
+  const ns=lib.songs.length, nl=lib.setlists.length;
+  $("homeCounts").textContent=ns+(ns===1?" música":" músicas")+" • "+nl+(nl===1?" lista de show":" listas de show");
 }
 function renderListDetail(){
   const l=lib.setlists.find(x=>x.id===currentListId); const el=$("listDetail");
@@ -78,12 +81,44 @@ window.removeFromList=i=>{lib.setlists.find(x=>x.id===currentListId).songIds.spl
 window.addToList=()=>{const v=$("addSongSel").value;if(v){lib.setlists.find(x=>x.id===currentListId).songIds.push(v);saveLib();render();}};
 window.deleteList=()=>{if(confirm("Apagar esta lista? As músicas continuam no repertório.")){
   lib.setlists=lib.setlists.filter(x=>x.id!==currentListId);currentListId=null;saveLib();render();}};
+// ---- navegação / tela inicial ----
+function showView(v){
+  currentView=v;
+  $("viewHome").classList.toggle("hidden",v!=="home");
+  $("viewSongs").classList.toggle("hidden",v!=="songs");
+  $("viewLists").classList.toggle("hidden",v!=="lists");
+  $("viewPedal").classList.toggle("hidden",v!=="pedal");
+  $("mainTabs").classList.toggle("hidden",!(v==="songs"||v==="lists"));
+  $("btnHome").classList.toggle("hidden",v==="home");
+  $("tabSongs").className=v==="songs"?"":"sec";
+  $("tabLists").className=v==="lists"?"":"sec";
+  $("status").classList.toggle("hidden",v==="home"||v==="pedal");
+  window.scrollTo(0,0);
+  if(v==="pedal")setTimeout(()=>$("pedalTest").focus(),50);
+}
+window.showView=showView;
+$("btnHome").onclick=()=>showView("home");
+$("brand").onclick=()=>{if($("login").classList.contains("hidden"))showView("home");};
+$("homeSongs").onclick=()=>showView("songs");
+$("homeLists").onclick=()=>showView("lists");
+$("homePedal").onclick=()=>showView("pedal");
+$("pedalBack").onclick=()=>showView("home");
+$("homeNew").onclick=()=>window.editSong(null);
+$("homeStageFree").onclick=()=>{
+  if(!lib.songs.length){
+    const m=$("homeMsg");
+    m.textContent="Seu repertório ainda está vazio. Toque em + Nova música para adicionar a primeira, ou em Repertório para ver suas músicas.";
+    m.classList.remove("hidden");window.scrollTo(0,0);return;
+  }
+  $("homeMsg").classList.add("hidden");
+  window.openStage(lib.songs.map(x=>x.id),0,"home");
+};
 // ---- editor ----
 window.editSong=id=>{editingId=id;const s=id?songById(id):{title:"",artist:"",musicalKey:"",notes:"",body:""};
   $("edTitle").textContent=id?"Editar música":"Nova música";$("fTitle").value=s.title;$("fArtist").value=s.artist;
   $("fKey").value=s.musicalKey||"";$("fNotes").value=s.notes||"";$("fBody").value=s.body||"";
   $("btnDelete").classList.toggle("hidden",!id);$("editor").classList.remove("hidden");};
-$("btnNew").onclick=()=>editSong(null);
+$("btnNew").onclick=()=>window.editSong(null);
 $("btnCancel").onclick=()=>$("editor").classList.add("hidden");
 $("btnSave").onclick=()=>{const data={title:$("fTitle").value.trim()||"Sem título",artist:$("fArtist").value.trim(),
   musicalKey:$("fKey").value.trim(),notes:$("fNotes").value.trim(),body:$("fBody").value};
@@ -93,8 +128,8 @@ $("btnDelete").onclick=()=>{if(confirm("Apagar esta música do repertório?")){
   lib.songs=lib.songs.filter(s=>s.id!==editingId);lib.setlists.forEach(l=>l.songIds=l.songIds.filter(i=>i!==editingId));
   $("editor").classList.add("hidden");saveLib();render();}};
 $("search").oninput=render;
-$("tabSongs").onclick=()=>{$("viewSongs").classList.remove("hidden");$("viewLists").classList.add("hidden");};
-$("tabLists").onclick=()=>{$("viewLists").classList.remove("hidden");$("viewSongs").classList.add("hidden");};
+$("tabSongs").onclick=()=>showView("songs");
+$("tabLists").onclick=()=>showView("lists");
 $("btnNewList").onclick=()=>{const n=$("newListName").value.trim();if(!n)return toast("Dê um nome à lista");
   const l={id:uid(),name:n,songIds:[]};lib.setlists.push(l);currentListId=l.id;$("newListName").value="";saveLib();render();};
 // ---- export/import ----
@@ -106,8 +141,9 @@ $("fileImport").onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().the
 // ---- palco ----
 window.openStageList=id=>{const l=lib.setlists.find(x=>x.id===id);
   if(!l||!l.songIds.length)return toast("Esta lista está vazia — adicione músicas em Montar");
-  openStage(l.songIds.slice(),0);};
-window.openStage=(ids,idx)=>{stageIds=ids.filter(id=>songById(id));stageIdx=idx;transpose=0;
+  window.openStage(l.songIds.slice(),0,"lists");};
+window.openStage=(ids,idx,origin)=>{stageIds=ids.filter(id=>songById(id));stageIdx=idx;transpose=0;
+  stageOrigin=origin||currentView||"home";
   $("stage").classList.add("open");showStage();};
 function showStage(){const s=songById(stageIds[stageIdx]);if(!s)return;
   $("stPos").textContent=(stageIdx+1)+"/"+stageIds.length+" • "+s.title;
@@ -127,9 +163,20 @@ function exitFs(){$("stage").classList.remove("pseudo");if(document.fullscreenEl
 $("btnFs").onclick=async()=>{$("stage").classList.add("pseudo");
   try{await document.documentElement.requestFullscreen();}catch(e){/* pseudo tela cheia já aplicada */}};
 $("exitFs").onclick=exitFs;
-$("stClose").onclick=()=>{exitFs();$("stage").classList.remove("open");};
+$("stClose").onclick=()=>{exitFs();$("stage").classList.remove("open");showView(stageOrigin||"home");};
 document.addEventListener("keydown",e=>{
-  if(!$("stage").classList.contains("open"))return;
+  if(!$("stage").classList.contains("open")){
+    // tela Pedal: teste ao vivo do que o pedal envia
+    if(currentView==="pedal"&&$("editor").classList.contains("hidden")&&$("login").classList.contains("hidden")){
+      const map={"PageDown":"Pedal: PageDown — próxima música","ArrowRight":"Pedal: seta para a direita — próxima música",
+        "ArrowDown":"Pedal: seta para baixo — próxima música"," ":"Pedal: Espaço — próxima música",
+        "Enter":"Pedal: Enter — próxima música","PageUp":"Pedal: PageUp — música anterior",
+        "ArrowLeft":"Pedal: seta para a esquerda — música anterior","ArrowUp":"Pedal: seta para cima — música anterior"};
+      if(map[e.key]){e.preventDefault();$("pedalTestResult").textContent=map[e.key];}
+      else if(e.key.length>1)$("pedalTestResult").textContent="Tecla recebida: "+e.key;
+    }
+    return;
+  }
   $("pedalInfo").textContent="Pedal/tecla: "+e.key;
   if(["PageDown","ArrowRight","ArrowDown"," "].includes(e.key)){e.preventDefault();stageGo(1);}
   else if(["PageUp","ArrowLeft","ArrowUp"].includes(e.key)){e.preventDefault();stageGo(-1);}
@@ -140,7 +187,7 @@ async function auth(path){const r=await fetch(path,{method:"POST",headers:{"Cont
   body:JSON.stringify({email:$("email").value.trim(),password:$("pass").value})});
   const d=await r.json().catch(()=>({}));
   if(!r.ok){$("loginErr").textContent=d.error||"Não foi possível entrar.";return;}
-  lib=d.library;$("login").classList.add("hidden");$("btnLogout").classList.remove("hidden");render();toast("Login feito");}
+  lib=d.library;$("login").classList.add("hidden");$("btnLogout").classList.remove("hidden");render();showView("home");toast("Login feito");}
 if(window.APP_MODE==="server"){
   $("btnLogin").onclick=()=>auth("/api/login");
   $("btnRegister").onclick=()=>auth("/api/register");

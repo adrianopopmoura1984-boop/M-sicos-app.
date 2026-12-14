@@ -1,6 +1,7 @@
 {
-  "name": "Aplicativo para Músicos",
-  "short_name": "Músicos",
+  "name": "Palco Livre",
+  "short_name": "Palco Livre",
+  "description": "Repertório e pedal — crie seu repertório, monte suas listas de show e toque no palco livre, passando as músicas com o pedal. Sincroniza celular e computador. Criado por Adriano Moura.",
   "start_url": ".",
   "scope": ".",
   "display": "standalone",
@@ -10,12 +11,14 @@
     {
       "src": "icon-192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     },
     {
       "src": "icon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     }
   ]
 }

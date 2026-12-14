@@ -1,9 +1,13 @@
-# Aplicativo para Músicos — versão servidor (login + sincronização)
+# Palco Livre — Repertório e pedal (versão servidor, login + sincronização)
+
+Criado por Adriano Moura.
 
 Versão com **login por e-mail e senha**: o repertório fica salvo no servidor,
-por conta, e aparece igual no celular e no computador. É esta versão que
-precisa de uma conta de hospedagem para ficar no ar — ela **não** está
-publicada ainda.
+por conta, e aparece igual no celular e no computador. Depois do login, o
+aplicativo abre na tela inicial **Palco Livre**, com descrição e botões
+grandes: **Repertório**, **Listas de show**, **Palco Livre** (toca todo o
+repertório em ordem, sem precisar de lista), **Pedal** (instruções do
+M-Vave Cube Turner e teste ao vivo do pedal) e **+ Nova música**.
 
 ## O que você precisa criar
 Uma conta gratuita em **um** destes serviços (escolha um):
@@ -76,7 +80,18 @@ ela contém os hashes das senhas).
   o seu repertório). Não compartilhe sua senha.
 
 ## O que tem
-Repertório, listas de show, modo palco com tela cheia, avanço por pedal
-(PageDown/PageUp/setas), teclado e toque, tamanho da letra, transposição
-de tom, formatação de letra/cifras preservada ao colar, exportar/importar
-JSON e sincronização automática entre aparelhos logados.
+Tela inicial Palco Livre, repertório, listas de show, palco livre (todo o
+repertório em ordem), tela do pedal com instruções e teste, modo palco com
+tela cheia, avanço por pedal (PageDown/PageUp/setas), teclado e toque,
+tamanho da letra, transposição de tom, formatação de letra/cifras
+preservada ao colar, exportar/importar JSON e sincronização automática
+entre aparelhos logados.
+
+## Atualizar uma versão já publicada (GitHub + Render)
+Descompacte o zip novo, no repositório do GitHub use **Add file → Upload
+files**, arraste todo o conteúdo da pasta (mantendo a pasta `public` como
+pasta) e confirme com **Commit changes**. O Render publica a nova versão
+sozinho. Atenção: no plano gratuito do Render o disco é temporário e o
+novo deploy pode apagar contas e músicas — exporte o repertório (JSON)
+antes de atualizar; se apagar, crie a conta de novo (ela já vem com as
+4 músicas e a lista "Show de Sexta") e importe o JSON.
