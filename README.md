@@ -37,8 +37,9 @@ ficando com ícone como um aplicativo comum.
    - A porta (`PORT`) o próprio Render define; não precisa configurar.
 5. Clique em **Create Web Service** e aguarde o deploy. Você recebe um
    endereço tipo `https://musicos-app.onrender.com`.
-6. Abra o endereço, toque em **Criar conta**, cadastre seu e-mail e senha
-   (guarde a senha: não há recuperação por e-mail). A conta nova já começa
+6. Abra o endereço, toque em **Criar conta**, cadastre seu e-mail e senha.
+   Ao criar a conta, o aplicativo mostra um **código de recuperação** uma
+   única vez: copie e guarde num lugar seguro. A conta nova já começa
    com as 4 músicas e a lista "Show de Sexta".
 7. No outro aparelho, abra o mesmo endereço e **entre com o mesmo e-mail e
    senha** — o repertório é o mesmo e sincroniza.
@@ -71,8 +72,27 @@ Abra http://localhost:3000 — crie a conta e teste. Para parar, Ctrl+C.
 Os dados de teste ficam na pasta `data/` (não compartilhe essa pasta:
 ela contém os hashes das senhas).
 
+## Login, senha e código de recuperação
+- Botão **👁 Mostrar/Ocultar** em todos os campos de senha, para conferir
+  o que foi digitado.
+- **Continuar conectado neste aparelho** (marcado): o login fica lembrado
+  por até 180 dias no celular/computador. Desmarcado, o login vale só
+  enquanto o navegador estiver aberto (até 12 horas). O navegador (Chrome)
+  também pode oferecer **salvar a senha** neste aparelho — aceite se o
+  aparelho for só seu.
+- **Código de recuperação**: ao criar a conta, o aplicativo mostra um
+  código (formato `XXXX-XXXX-XXXX-XXXX`) uma única vez. Guarde bem: se
+  esquecer a senha, toque em **Esqueci minha senha** na tela de login e
+  use o e-mail + código para criar uma senha nova. O código é de uso
+  único; depois de usar, entre e gere outro em **Minha conta**. Em
+  **Minha conta** também dá para gerar um código novo a qualquer momento
+  (pede a senha atual e apaga o código antigo).
+- Não há recuperação por e-mail, SMS ou WhatsApp nesta versão. Sem a
+  senha e sem o código de recuperação, não dá para recuperar a conta.
+
 ## Segurança
-- Senhas guardadas só como hash (scrypt com salt), nunca em texto puro.
+- Senhas e códigos de recuperação guardados só como hash (scrypt com
+  salt), nunca em texto puro.
 - Sessões guardadas só como hash do token; cookie HttpOnly.
 - Use sempre o endereço **https://** da hospedagem (o cookie de sessão
   vira "Secure" com `NODE_ENV=production`).
@@ -95,3 +115,21 @@ sozinho. Atenção: no plano gratuito do Render o disco é temporário e o
 novo deploy pode apagar contas e músicas — exporte o repertório (JSON)
 antes de atualizar; se apagar, crie a conta de novo (ela já vem com as
 4 músicas e a lista "Show de Sexta") e importe o JSON.
+
+## Novidades da v3 (correções)
+- **Letra sem passar da tela**: no palco, na tela da música e na prévia do
+  editor, linhas longas quebram junto com a linha de cifras, mantendo cada
+  cifra em cima da sílaba certa, em qualquer tamanho de letra.
+- **Cores**: cifras em dourado, diferentes da letra. No botão **Cores**
+  (tela inicial ou palco) dá para escolher a cor da tela, da letra e das
+  cifras; a escolha fica guardada no aparelho.
+- **Botão ← Voltar** nas telas de repertório, listas, música, pedal, cores
+  e editor, voltando para a tela anterior.
+- **Pedal: rolagem**: no palco, o botão "Pedal: próxima música / Pedal:
+  rolagem" escolhe se o pedal passa de música ou rola a letra.
+- **Logo nova**: emblema circular dourado com violão, luzes de palco e o
+  pedal grande escrito Palco Livre; as cores do aplicativo combinam com ela.
+- **Login melhorado**: botão de olho para mostrar/ocultar a senha,
+  "Continuar conectado neste aparelho", código de recuperação para trocar
+  a senha esquecida (sem e-mail/SMS) e tela **Minha conta** para gerar um
+  código novo.

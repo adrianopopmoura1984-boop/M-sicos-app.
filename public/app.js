@@ -2,14 +2,50 @@
 const $=id=>document.getElementById(id);
 let lib=JSON.parse(JSON.stringify(window.SEED));
 let editingId=null, currentListId=null, stageIds=[], stageIdx=0, fontSize=24, transpose=0, saveTimer=null;
-let currentView='home', stageOrigin='home';
+let currentView='home', stageOrigin='home', navStack=[], viewSongId=null;
+let accountEmail='', accountState=null;
 const uid=()=> 'x'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 function toast(m){const t=$("toast");t.textContent=m;t.style.display="block";setTimeout(()=>t.style.display="none",2600);}
 function esc(s){return String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
+
+// ---- armazenamento no aparelho (cores / modo do pedal), tolerante a bloqueio ----
+function storeGet(k){try{return localStorage.getItem(k);}catch(e){return null;}}
+function storeSet(k,v){try{localStorage.setItem(k,v);}catch(e){}}
+// ---- cores (padrão combinando com a logo: preto, branco, dourado) ----
+const THEME_KEY="palco_livre_cores_v1", PEDAL_KEY="palco_livre_pedal_modo";
+let theme={bg:"#050505",lyric:"#ffffff",chord:"#ffb020"};
+try{const saved=JSON.parse(storeGet(THEME_KEY)||"null");if(saved&&saved.bg&&saved.lyric&&saved.chord)theme=saved;}catch(e){}
+const COLOR_PRESETS={
+  bg:[["Preto","#050505"],["Marrom escuro","#1c1005"],["Azul escuro","#071528"],["Verde escuro","#06231a"],["Branco","#ffffff"]],
+  lyric:[["Branco","#ffffff"],["Amarelo","#ffe45e"],["Laranja claro","#ffd9a0"],["Preto","#111111"]],
+  chord:[["Laranja","#ffb020"],["Amarelo","#ffe45e"],["Verde","#4ade80"],["Vermelho","#ff6b5e"],["Azul claro","#6ecbff"],["Branco","#ffffff"]]
+};
+function buildSwatches(){
+  const boxes={bg:"swBg",lyric:"swLyric",chord:"swChord"};
+  for(const key of Object.keys(COLOR_PRESETS)){
+    const box=$(boxes[key]);if(!box)continue;
+    box.innerHTML=COLOR_PRESETS[key].map(([name,color])=>
+      `<button type="button" class="swatch" data-key="${key}" data-color="${color}" onclick="setThemeColor('${key}','${color}')"><span class="dot" style="background:${color}"></span>${name}</button>`).join("");
+  }
+}
+window.setThemeColor=(key,color)=>{theme[key]=color;storeSet(THEME_KEY,JSON.stringify(theme));applyTheme();};
+function applyTheme(){
+  const r=document.documentElement.style;
+  r.setProperty("--stage-bg",theme.bg);r.setProperty("--lyric",theme.lyric);r.setProperty("--chord",theme.chord);
+  const inputs={bg:"customBg",lyric:"customLyric",chord:"customChord"};
+  for(const k of Object.keys(inputs)){const el=$(inputs[k]);if(el)el.value=theme[k];}
+  document.querySelectorAll(".swatch").forEach(b=>{
+    b.classList.toggle("sel",theme[b.dataset.key]===b.dataset.color);});
+  paintSong($("colorsPreview"),"A        A7M(9) D\nHOJE,É O DIA,EU QUASE POSSO TOCAR O SILÊNCIO",16);
+}
+function openColors(){$("colors").classList.remove("hidden");applyTheme();}
+
 // ---- transposição: só linhas predominantemente de acordes ----
 const NOTES=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
 const FLAT={Db:"C#",Eb:"D#",Gb:"F#",Ab:"G#",Bb:"A#"};
-const CHORD=/^\(?([A-G](?:#|b)?)(m|maj|min|dim|aug|sus|add)?(\d*)(\([^)]*\))?(\/[A-G](?:#|b)?)?\)?$/;
+const CHORD=/^\(?([A-G](?:#|b)?)(?:maj|min|dim|aug|sus|add|m|M)?\d*(?:M|maj)?(?:\([^)]*\))?(?:\/[A-G](?:#|b)?)?\)?[.,:]?$/;
+function isChordTok(tok){return CHORD.test(tok);}
+function isChordLine(line){const toks=line.trim().split(/\s+/).filter(Boolean);if(!toks.length)return false;return toks.filter(x=>isChordTok(x)).length/toks.length>=0.6;}
 function shiftNote(n,s){n=FLAT[n]||n;const i=NOTES.indexOf(n);return i<0?n:NOTES[(i+s%12+12)%12];}
 function transposeChord(tok,s){
   const m=tok.match(/^([(\[]?)([A-G](?:#|b)?)(.*)$/); if(!m) return tok;
@@ -21,10 +57,82 @@ function transposeBody(body,s){
   return body.split("\n").map(line=>{
     const toks=line.trim().split(/\s+/).filter(Boolean);
     if(!toks.length) return line;
-    const chords=toks.filter(t=>CHORD.test(t.replace(/[.,:]$/,""))).length;
+    const chords=toks.filter(t=>isChordTok(t)).length;
     if(chords/toks.length<0.6) return line;
-    return line.replace(/\S+/g,t=>CHORD.test(t.replace(/[.,:]$/,""))?transposeChord(t,s):t);
+    return line.replace(/\S+/g,t=>isChordTok(t)?transposeChord(t,s):t);
   }).join("\n");
+}
+
+// ---- letra/cifras sem passar da tela: quebra pareada cifra+letra ----
+let measureCtx=null;
+function charWidth(fontSize){
+  try{
+    if(!measureCtx)measureCtx=document.createElement("canvas").getContext("2d");
+    measureCtx.font=fontSize+"px ui-monospace,Menlo,Consolas,'DejaVu Sans Mono',monospace";
+    const w=measureCtx.measureText("MMMMMMMMMM").width/10;
+    if(w>0)return w;
+  }catch(e){}
+  return fontSize*0.6;
+}
+function maxCols(width,fontSize){
+  // margem de 4% para fontes mono um pouco mais largas que a medida
+  return Math.max(8,Math.floor(((width||360)-4)/(charWidth(fontSize)*1.04)));
+}
+function splitPair(chord,lyric,cols){
+  const len=Math.max(chord.length,lyric.length);
+  if(len<=cols)return[{c:chord,l:lyric}];
+  const out=[];let start=0;
+  while(start<len){
+    let end=Math.min(start+cols,len);
+    if(end<len){
+      let br=-1;
+      for(let i=end;i>start+Math.floor(cols*0.55);i--){
+        if(lyric[i]===" "||lyric[i-1]===" "){br=i;break;}
+      }
+      if(br>start)end=br;
+    }
+    out.push({c:chord.slice(start,end),l:lyric.slice(start,end)});
+    start=end;
+    while(start<len&&lyric[start]===" "&&(chord[start]===" "||chord[start]===undefined))start++;
+  }
+  return out;
+}
+function chordLineHTML(line){
+  return line.split(/(\s+)/).map(part=>{
+    if(!part||/^\s+$/.test(part))return part;
+    return isChordTok(part)?'<span class="chord">'+esc(part)+"</span>":esc(part);
+  }).join("");
+}
+function renderSongHTML(body,width,fontSize){
+  const cols=maxCols(width,fontSize||16);
+  const lines=String(body||"").replace(/\t/g,"    ").split("\n");
+  let html="";
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i];
+    if(!line.trim()){html+='<div class="blank"></div>';continue;}
+    if(isChordLine(line)){
+      const next=lines[i+1];
+      if(next!==undefined&&next.trim()&&!isChordLine(next)){
+        for(const seg of splitPair(line,next,cols)){
+          html+='<div class="sline">'+chordLineHTML(seg.c)+"</div>";
+          html+='<div class="sline">'+esc(seg.l)+"</div>";
+        }
+        i++;continue;
+      }
+      for(const seg of splitPair(line,"",cols))
+        html+='<div class="sline">'+chordLineHTML(seg.c)+"</div>";
+    }else{
+      for(const seg of splitPair("",line,cols))
+        html+='<div class="sline">'+esc(seg.l)+"</div>";
+    }
+  }
+  return html;
+}
+function paintSong(el,body,fontSize){
+  if(!el)return;
+  const w=el.clientWidth||window.innerWidth||360;
+  el.style.fontSize=fontSize+"px";
+  el.innerHTML=renderSongHTML(body,w,fontSize);
 }
 // ---- persistência ----
 async function loadLib(){
@@ -34,7 +142,7 @@ async function loadLib(){
     render();showView("home");
   }else{
     $("modeLabel").textContent="Repertório e pedal";
-    const r=await fetch("/api/me"); if(r.ok){const d=await r.json(); lib=d.library; $("btnLogout").classList.remove("hidden"); render(); showView("home");}
+    const r=await fetch("/api/me"); if(r.ok){const d=await r.json(); lib=d.library; updateAccount(d); $("btnLogout").classList.remove("hidden"); $("btnAccount").classList.remove("hidden"); render(); showView("home");}
     else $("login").classList.remove("hidden");
   }
 }
@@ -55,7 +163,7 @@ function render(){
   const q=($("search").value||"").toLowerCase();
   $("songList").innerHTML=lib.songs.filter(s=>(s.title+" "+s.artist).toLowerCase().includes(q))
     .map(s=>`<div class="card"><div><b>${esc(s.title)}</b><div class="muted">${esc(s.artist)}${s.musicalKey?" • Tom "+esc(s.musicalKey):""}${s.notes?" • "+esc(s.notes):""}</div></div>
-    <div class="row"><button class="sec" onclick="openStage(['${s.id}'],0,'songs')">Palco</button><button onclick="editSong('${s.id}')">Editar</button></div></div>`).join("")
+    <div class="row"><button class="sec" onclick="openSong('${s.id}')">Ver</button><button class="sec" onclick="openStage(['${s.id}'],0,'songs')">Palco</button><button onclick="editSong('${s.id}')">Editar</button></div></div>`).join("")
     ||'<p class="muted">Nenhuma música ainda. Toque em + Nova.</p>';
   $("listList").innerHTML=lib.setlists.map(l=>`<div class="card"><div><b>${esc(l.name)}</b><div class="muted">${l.songIds.length} música(s)</div></div>
     <div class="row"><button onclick="openStageList('${l.id}')">▶ Modo Palco</button><button class="sec" onclick="selectList('${l.id}')">Montar</button></div></div>`).join("");
@@ -88,21 +196,41 @@ function showView(v){
   $("viewSongs").classList.toggle("hidden",v!=="songs");
   $("viewLists").classList.toggle("hidden",v!=="lists");
   $("viewPedal").classList.toggle("hidden",v!=="pedal");
+  $("viewSong").classList.toggle("hidden",v!=="song");
+  $("viewAccount").classList.toggle("hidden",v!=="account");
+  $("btnBack").classList.toggle("hidden",v==="home"||!navStack.length);
   $("mainTabs").classList.toggle("hidden",!(v==="songs"||v==="lists"));
   $("btnHome").classList.toggle("hidden",v==="home");
   $("tabSongs").className=v==="songs"?"":"sec";
   $("tabLists").className=v==="lists"?"":"sec";
-  $("status").classList.toggle("hidden",v==="home"||v==="pedal");
+  $("status").classList.toggle("hidden",v==="home"||v==="pedal"||v==="song"||v==="account");
   window.scrollTo(0,0);
   if(v==="pedal")setTimeout(()=>$("pedalTest").focus(),50);
 }
 window.showView=showView;
-$("btnHome").onclick=()=>showView("home");
-$("brand").onclick=()=>{if($("login").classList.contains("hidden"))showView("home");};
-$("homeSongs").onclick=()=>showView("songs");
-$("homeLists").onclick=()=>showView("lists");
-$("homePedal").onclick=()=>showView("pedal");
-$("pedalBack").onclick=()=>showView("home");
+
+function goView(v){if(v!==currentView)navStack.push(currentView);showView(v);}
+function goBack(){showView(navStack.pop()||"home");}
+window.goBack=goBack;window.goView=goView;
+function fillSongView(){
+  const s=songById(viewSongId);if(!s)return;
+  $("songTitle").textContent=s.title;
+  $("songArtist").textContent=s.artist+(s.musicalKey?" • Tom "+s.musicalKey:"")+(s.notes?" • "+s.notes:"");
+  paintSong($("songBody"),s.body||"",17);
+}
+window.openSong=id=>{viewSongId=id;goView("song");fillSongView();};
+
+$("btnHome").onclick=()=>{navStack=[];showView("home");};
+$("btnBack").onclick=goBack;
+document.querySelectorAll(".btnBackView").forEach(b=>b.onclick=goBack);
+$("brand").onclick=()=>{if($("login").classList.contains("hidden")){navStack=[];showView("home");}};
+$("btnAccount").onclick=()=>goView("account");
+$("homeSongs").onclick=()=>goView("songs");
+$("homeLists").onclick=()=>goView("lists");
+$("homePedal").onclick=()=>goView("pedal");
+$("homeColors").onclick=openColors;
+$("songStageBtn").onclick=()=>{if(viewSongId)window.openStage([viewSongId],0,"song");};
+$("songEditBtn").onclick=()=>{if(viewSongId)window.editSong(viewSongId);};
 $("homeNew").onclick=()=>window.editSong(null);
 $("homeStageFree").onclick=()=>{
   if(!lib.songs.length){
@@ -117,19 +245,23 @@ $("homeStageFree").onclick=()=>{
 window.editSong=id=>{editingId=id;const s=id?songById(id):{title:"",artist:"",musicalKey:"",notes:"",body:""};
   $("edTitle").textContent=id?"Editar música":"Nova música";$("fTitle").value=s.title;$("fArtist").value=s.artist;
   $("fKey").value=s.musicalKey||"";$("fNotes").value=s.notes||"";$("fBody").value=s.body||"";
-  $("btnDelete").classList.toggle("hidden",!id);$("editor").classList.remove("hidden");};
+  $("btnDelete").classList.toggle("hidden",!id);$("editor").classList.remove("hidden");
+  paintSong($("edPreview"),$("fBody").value,15);};
 $("btnNew").onclick=()=>window.editSong(null);
 $("btnCancel").onclick=()=>$("editor").classList.add("hidden");
+$("edBack").onclick=()=>$("editor").classList.add("hidden");
+$("fBody").oninput=()=>paintSong($("edPreview"),$("fBody").value,15);
 $("btnSave").onclick=()=>{const data={title:$("fTitle").value.trim()||"Sem título",artist:$("fArtist").value.trim(),
   musicalKey:$("fKey").value.trim(),notes:$("fNotes").value.trim(),body:$("fBody").value};
   if(editingId)Object.assign(songById(editingId),data);else lib.songs.push({id:uid(),...data});
-  $("editor").classList.add("hidden");saveLib();render();};
+  $("editor").classList.add("hidden");saveLib();render();
+  if(currentView==="song")fillSongView();};
 $("btnDelete").onclick=()=>{if(confirm("Apagar esta música do repertório?")){
   lib.songs=lib.songs.filter(s=>s.id!==editingId);lib.setlists.forEach(l=>l.songIds=l.songIds.filter(i=>i!==editingId));
   $("editor").classList.add("hidden");saveLib();render();}};
 $("search").oninput=render;
-$("tabSongs").onclick=()=>showView("songs");
-$("tabLists").onclick=()=>showView("lists");
+$("tabSongs").onclick=()=>goView("songs");
+$("tabLists").onclick=()=>goView("lists");
 $("btnNewList").onclick=()=>{const n=$("newListName").value.trim();if(!n)return toast("Dê um nome à lista");
   const l={id:uid(),name:n,songIds:[]};lib.setlists.push(l);currentListId=l.id;$("newListName").value="";saveLib();render();};
 // ---- export/import ----
@@ -145,20 +277,57 @@ window.openStageList=id=>{const l=lib.setlists.find(x=>x.id===id);
 window.openStage=(ids,idx,origin)=>{stageIds=ids.filter(id=>songById(id));stageIdx=idx;transpose=0;
   stageOrigin=origin||currentView||"home";
   $("stage").classList.add("open");showStage();};
-function showStage(){const s=songById(stageIds[stageIdx]);if(!s)return;
+function showStage(keepScroll){const s=songById(stageIds[stageIdx]);if(!s)return;
+  const prevScroll=$("stageBody").scrollTop||0;
   $("stPos").textContent=(stageIdx+1)+"/"+stageIds.length+" • "+s.title;
   $("stTitle").textContent=s.title;
   $("stArtist").textContent=s.artist+(s.musicalKey?" • Tom "+s.musicalKey:"")+(s.notes?" • "+s.notes:"");
-  $("stBody").textContent=transposeBody(s.body||"",transpose);
-  $("stBody").style.fontSize=fontSize+"px";$("trLabel").textContent="Tom "+(transpose>0?"+"+transpose:transpose);
+  paintSong($("stBody"),transposeBody(s.body||"",transpose),fontSize);$("trLabel").textContent="Tom "+(transpose>0?"+"+transpose:transpose);
   const nx=songById(stageIds[stageIdx+1]);$("stNext").textContent=nx?"A seguir: "+nx.title:"Última música";
-  $("stageBody").scrollTop=0;}
+  $("stageBody").scrollTop=keepScroll?prevScroll:0;}
 function stageGo(d){const n=stageIdx+d;if(n<0||n>=stageIds.length)return;stageIdx=n;transpose=0;showStage();}
 $("stNextBtn").onclick=()=>stageGo(1);$("stPrev").onclick=()=>stageGo(-1);
 $("edgeR").onclick=()=>stageGo(1);$("edgeL").onclick=()=>stageGo(-1);
-$("fontPlus").onclick=()=>{fontSize=Math.min(44,fontSize+2);showStage();};
-$("fontMinus").onclick=()=>{fontSize=Math.max(13,fontSize-2);showStage();};
-$("trPlus").onclick=()=>{transpose++;showStage();};$("trMinus").onclick=()=>{transpose--;showStage();};
+$("fontPlus").onclick=()=>{fontSize=Math.min(44,fontSize+2);showStage(true);};
+$("fontMinus").onclick=()=>{fontSize=Math.max(13,fontSize-2);showStage(true);};
+$("trPlus").onclick=()=>{transpose++;showStage(true);};$("trMinus").onclick=()=>{transpose--;showStage(true);};
+
+// ---- modo do pedal: próxima música ou rolagem da letra ----
+let pedalMode=storeGet(PEDAL_KEY)==="scroll"?"scroll":"next";
+function pedalModeLabel(){return pedalMode==="scroll"?"Pedal: rolagem":"Pedal: próxima música";}
+function syncPedalModeUI(){
+  ["pedalModeBtn","pedalModeBtn2"].forEach(id=>{const b=$(id);if(b)b.textContent=pedalModeLabel();});
+  $("pedalInfo").textContent=pedalMode==="scroll"
+    ?"Pedal: PageDown rola a letra para baixo":"Pedal: PageDown avança de música";
+}
+function togglePedalMode(){
+  pedalMode=pedalMode==="scroll"?"next":"scroll";
+  storeSet(PEDAL_KEY,pedalMode);syncPedalModeUI();
+  toast(pedalMode==="scroll"?"Pedal agora rola a letra":"Pedal agora passa de música");
+}
+function stageScroll(d){
+  const el=$("stageBody");
+  const amt=Math.round((el.clientHeight||window.innerHeight||600)*0.8)*d;
+  if(el.scrollBy)el.scrollBy({top:amt,behavior:"smooth"});else el.scrollTop+=amt;
+}
+$("pedalModeBtn").onclick=togglePedalMode;
+$("pedalModeBtn2").onclick=togglePedalMode;
+$("stColors").onclick=openColors;
+$("colorsBack").onclick=()=>$("colors").classList.add("hidden");
+$("colorsReset").onclick=()=>{theme={bg:"#050505",lyric:"#ffffff",chord:"#ffb020"};
+  storeSet(THEME_KEY,JSON.stringify(theme));applyTheme();};
+[["customBg","bg"],["customLyric","lyric"],["customChord","chord"]].forEach(([id,key])=>{
+  const el=$(id);if(el)el.oninput=()=>window.setThemeColor(key,el.value);});
+let resizeTimer=null;
+window.addEventListener("resize",()=>{
+  clearTimeout(resizeTimer);
+  resizeTimer=setTimeout(()=>{
+    if($("stage").classList.contains("open"))showStage(true);
+    if(currentView==="song")fillSongView();
+    if(!$("editor").classList.contains("hidden"))paintSong($("edPreview"),$("fBody").value,15);
+    if(!$("colors").classList.contains("hidden"))applyTheme();
+  },150);
+});
 function exitFs(){$("stage").classList.remove("pseudo");if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});}
 $("btnFs").onclick=async()=>{$("stage").classList.add("pseudo");
   try{await document.documentElement.requestFullscreen();}catch(e){/* pseudo tela cheia já aplicada */}};
@@ -168,37 +337,118 @@ document.addEventListener("keydown",e=>{
   if(!$("stage").classList.contains("open")){
     // tela Pedal: teste ao vivo do que o pedal envia
     if(currentView==="pedal"&&$("editor").classList.contains("hidden")&&$("login").classList.contains("hidden")){
-      const map={"PageDown":"Pedal: PageDown — próxima música","ArrowRight":"Pedal: seta para a direita — próxima música",
-        "ArrowDown":"Pedal: seta para baixo — próxima música"," ":"Pedal: Espaço — próxima música",
-        "Enter":"Pedal: Enter — próxima música","PageUp":"Pedal: PageUp — música anterior",
-        "ArrowLeft":"Pedal: seta para a esquerda — música anterior","ArrowUp":"Pedal: seta para cima — música anterior"};
+      const fwd=pedalMode==="scroll"?"rola a letra para baixo":"próxima música";
+      const back=pedalMode==="scroll"?"rola a letra para cima":"música anterior";
+      const map={"PageDown":"Pedal: PageDown — "+fwd,"ArrowRight":"Pedal: seta para a direita — "+fwd,
+        "ArrowDown":"Pedal: seta para baixo — "+fwd," ":"Pedal: Espaço — "+fwd,
+        "Enter":"Pedal: Enter — "+fwd,"PageUp":"Pedal: PageUp — "+back,
+        "ArrowLeft":"Pedal: seta para a esquerda — "+back,"ArrowUp":"Pedal: seta para cima — "+back};
       if(map[e.key]){e.preventDefault();$("pedalTestResult").textContent=map[e.key];}
       else if(e.key.length>1)$("pedalTestResult").textContent="Tecla recebida: "+e.key;
     }
     return;
   }
   $("pedalInfo").textContent="Pedal/tecla: "+e.key;
-  if(["PageDown","ArrowRight","ArrowDown"," "].includes(e.key)){e.preventDefault();stageGo(1);}
-  else if(["PageUp","ArrowLeft","ArrowUp"].includes(e.key)){e.preventDefault();stageGo(-1);}
+  if(["PageDown","ArrowRight","ArrowDown"," ","Enter"].includes(e.key)){e.preventDefault();
+    if(pedalMode==="scroll")stageScroll(1);else stageGo(1);}
+  else if(["PageUp","ArrowLeft","ArrowUp"].includes(e.key)){e.preventDefault();
+    if(pedalMode==="scroll")stageScroll(-1);else stageGo(-1);}
   else if(e.key==="Escape"){if($("stage").classList.contains("pseudo"))exitFs();else $("stClose").click();}
 });
-// ---- login (servidor) ----
+// ---- login / conta (servidor) ----
+// mostrar/ocultar senha (olho) em todos os campos de senha
+document.querySelectorAll(".eyeBtn").forEach(b=>{
+  b.onclick=()=>{const input=$(b.dataset.target);if(!input)return;
+    const show=input.type==="password";
+    input.type=show?"text":"password";
+    b.textContent=show?"👁 Ocultar":"👁 Mostrar";
+    b.setAttribute("aria-label",show?"Ocultar senha":"Mostrar senha");
+    b.setAttribute("aria-pressed",show?"true":"false");
+    input.focus();};
+});
+function fmtDate(iso){try{return new Date(iso).toLocaleDateString("pt-BR");}catch(e){return "";}}
+function updateAccount(d){
+  if(d&&d.email)accountEmail=d.email;
+  if(d&&d.account)accountState=d.account;
+  $("accountEmail").textContent=accountEmail||"";
+  const st=$("accountCodeStatus");
+  if(accountState&&accountState.hasRecoveryCode)
+    st.textContent="Você tem um código de recuperação ativo"+(accountState.recoveryCodeCreatedAt?" (gerado em "+fmtDate(accountState.recoveryCodeCreatedAt)+")":"")+".";
+  else
+    st.textContent="Você ainda não tem código de recuperação ativo. Gere um abaixo e guarde bem.";
+  // aviso na tela inicial quando não há código ativo
+  const m=$("homeMsg");
+  if(accountState&&!accountState.hasRecoveryCode){
+    m.textContent="Você ainda não tem código de recuperação. Toque em Minha conta (no topo) e gere um código para poder trocar a senha se esquecer.";
+    m.classList.remove("hidden");
+  }else if(m.textContent.startsWith("Você ainda não tem código")){
+    m.classList.add("hidden");m.textContent="";
+  }
+}
+let pendingCode="";
+function showRecoveryCode(code){
+  pendingCode=code||"";
+  $("recoveryCodeText").textContent=pendingCode;
+  $("copyMsg").textContent="";
+  $("codeModal").classList.remove("hidden");
+}
+$("btnCodeSaved").onclick=()=>{$("codeModal").classList.add("hidden");pendingCode="";};
+$("btnCopyCode").onclick=async()=>{
+  try{await navigator.clipboard.writeText(pendingCode);$("copyMsg").textContent="Código copiado. Cole e guarde num lugar seguro.";}
+  catch(e){
+    const ta=document.createElement("textarea");ta.value=pendingCode;document.body.appendChild(ta);
+    ta.select();try{document.execCommand("copy");$("copyMsg").textContent="Código copiado. Cole e guarde num lugar seguro.";}
+    catch(_){$("copyMsg").textContent="Não foi possível copiar automaticamente — anote o código da tela.";}
+    ta.remove();
+  }
+};
 async function auth(path){const r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},
-  body:JSON.stringify({email:$("email").value.trim(),password:$("pass").value})});
+  body:JSON.stringify({email:$("email").value.trim(),password:$("pass").value,
+    remember:$("remember").checked})});
   const d=await r.json().catch(()=>({}));
   if(!r.ok){$("loginErr").textContent=d.error||"Não foi possível entrar.";return;}
-  lib=d.library;$("login").classList.add("hidden");$("btnLogout").classList.remove("hidden");render();showView("home");toast("Login feito");}
+  lib=d.library;updateAccount(d);
+  $("login").classList.add("hidden");$("btnLogout").classList.remove("hidden");
+  $("btnAccount").classList.remove("hidden");render();showView("home");toast("Login feito");
+  if(d.recoveryCode)showRecoveryCode(d.recoveryCode);}
 if(window.APP_MODE==="server"){
-  $("btnLogin").onclick=()=>auth("/api/login");
-  $("btnRegister").onclick=()=>auth("/api/register");
+  $("loginForm").onsubmit=e=>{e.preventDefault();auth("/api/login");};
+  $("btnRegister").onclick=()=>{$("pass").autocomplete="new-password";auth("/api/register");};
   $("btnLogout").onclick=async()=>{await fetch("/api/logout",{method:"POST"});location.reload();};
+  // esqueci minha senha: e-mail + código de recuperação + nova senha
+  $("btnForgot").onclick=()=>{
+    $("loginForm").classList.add("hidden");$("recoveryForm").classList.remove("hidden");
+    $("recEmail").value=$("email").value.trim();$("recErr").textContent="";$("recOk").textContent="";};
+  $("btnRecBack").onclick=()=>{
+    $("recoveryForm").classList.add("hidden");$("loginForm").classList.remove("hidden");};
+  $("recoveryForm").onsubmit=async e=>{e.preventDefault();
+    $("recErr").textContent="";$("recOk").textContent="";
+    const r=await fetch("/api/recovery/reset",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({email:$("recEmail").value.trim(),code:$("recCode").value,
+        newPassword:$("recPass").value})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok){$("recErr").textContent=d.error||"Não foi possível trocar a senha.";return;}
+    $("email").value=$("recEmail").value.trim();$("pass").value="";
+    $("recCode").value="";$("recPass").value="";
+    $("recoveryForm").classList.add("hidden");$("loginForm").classList.remove("hidden");
+    $("loginErr").textContent="";
+    toast(d.message||"Senha trocada. Entre com a nova senha.");};
+  // gerar novo código em Minha conta (pede a senha atual; apaga o código antigo)
+  $("btnNewCode").onclick=async()=>{
+    $("accountErr").textContent="";
+    const r=await fetch("/api/account/recovery-code",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({password:$("accountPass").value})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok){$("accountErr").textContent=d.error||"Não foi possível gerar o código.";return;}
+    $("accountPass").value="";updateAccount(d);showRecoveryCode(d.recoveryCode);};
   setInterval(async()=>{ // sincroniza com o outro aparelho
     if(!$("editor").classList.contains("hidden")||$("stage").classList.contains("open"))return;
-    const r=await fetch("/api/me");if(r.ok){const d=await r.json();
+    const r=await fetch("/api/me");if(r.ok){const d=await r.json();updateAccount(d);
       if(JSON.stringify(d.library)!==JSON.stringify(lib)){lib=d.library;render();}}
   },15000);
 }
 if(window.APP_MODE==="offline"&&"serviceWorker" in navigator&&location.protocol.startsWith("http")){
   navigator.serviceWorker.register("sw.js").catch(()=>{});
 }
+buildSwatches();applyTheme();syncPedalModeUI();
 loadLib();
