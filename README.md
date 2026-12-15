@@ -126,7 +126,9 @@ antes de atualizar; se apagar, crie a conta de novo (ela já vem com as
 - **Botão ← Voltar** nas telas de repertório, listas, música, pedal, cores
   e editor, voltando para a tela anterior.
 - **Pedal: rolagem**: no palco, o botão "Pedal: próxima música / Pedal:
-  rolagem" escolhe se o pedal passa de música ou rola a letra.
+  rolagem" escolhe se o pedal passa de música ou rola a letra; no modo
+  rolagem, ao chegar no fim da música, mais um toque passa pra próxima
+  (e no início, um toque pra cima volta pra anterior).
 - **Logo nova**: emblema circular dourado com violão, luzes de palco e o
   pedal grande escrito Palco Livre; as cores do aplicativo combinam com ela.
 - **Login melhorado**: botão de olho para mostrar/ocultar a senha,

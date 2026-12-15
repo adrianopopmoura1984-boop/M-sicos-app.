@@ -277,7 +277,9 @@ window.openStageList=id=>{const l=lib.setlists.find(x=>x.id===id);
 window.openStage=(ids,idx,origin)=>{stageIds=ids.filter(id=>songById(id));stageIdx=idx;transpose=0;
   stageOrigin=origin||currentView||"home";
   $("stage").classList.add("open");showStage();};
+let scrollGuardUntil=0,scrollTarget=null,scrollDir=0;
 function showStage(keepScroll){const s=songById(stageIds[stageIdx]);if(!s)return;
+  if(!keepScroll){scrollGuardUntil=0;scrollTarget=null;}
   const prevScroll=$("stageBody").scrollTop||0;
   $("stPos").textContent=(stageIdx+1)+"/"+stageIds.length+" • "+s.title;
   $("stTitle").textContent=s.title;
@@ -298,7 +300,7 @@ function pedalModeLabel(){return pedalMode==="scroll"?"Pedal: rolagem":"Pedal: p
 function syncPedalModeUI(){
   ["pedalModeBtn","pedalModeBtn2"].forEach(id=>{const b=$(id);if(b)b.textContent=pedalModeLabel();});
   $("pedalInfo").textContent=pedalMode==="scroll"
-    ?"Pedal: PageDown rola a letra para baixo":"Pedal: PageDown avança de música";
+    ?"Pedal: rolagem — no fim da música, mais um toque passa pra próxima":"Pedal: PageDown avança de música";
 }
 function togglePedalMode(){
   pedalMode=pedalMode==="scroll"?"next":"scroll";
@@ -307,8 +309,24 @@ function togglePedalMode(){
 }
 function stageScroll(d){
   const el=$("stageBody");
+  const max=Math.max(0,(el.scrollHeight||0)-(el.clientHeight||0));
+  const top=el.scrollTop||0;
+  // toque durante a animação de rolagem: só completa a rolagem, não troca de música
+  if(Date.now()<scrollGuardUntil&&d===scrollDir&&scrollTarget!==null&&Math.abs(top-scrollTarget)>8){
+    el.scrollTop=scrollTarget;scrollGuardUntil=0;return;
+  }
+  if(d>0&&(max<=8||top>=max-8)){ // já no fim: mais um toque passa pra próxima
+    if(stageIdx>=stageIds.length-1){toast("Última música");return;}
+    stageGo(1);return;
+  }
+  if(d<0&&top<=8){ // já no início: toque pra cima volta pra anterior
+    if(stageIdx<=0){toast("Primeira música");return;}
+    stageGo(-1);return;
+  }
   const amt=Math.round((el.clientHeight||window.innerHeight||600)*0.8)*d;
-  if(el.scrollBy)el.scrollBy({top:amt,behavior:"smooth"});else el.scrollTop+=amt;
+  scrollTarget=Math.max(0,Math.min(max,top+amt));scrollDir=d;
+  scrollGuardUntil=Date.now()+600;
+  if(el.scrollBy)el.scrollBy({top:amt,behavior:"smooth"});else el.scrollTop=scrollTarget;
 }
 $("pedalModeBtn").onclick=togglePedalMode;
 $("pedalModeBtn2").onclick=togglePedalMode;
@@ -337,8 +355,8 @@ document.addEventListener("keydown",e=>{
   if(!$("stage").classList.contains("open")){
     // tela Pedal: teste ao vivo do que o pedal envia
     if(currentView==="pedal"&&$("editor").classList.contains("hidden")&&$("login").classList.contains("hidden")){
-      const fwd=pedalMode==="scroll"?"rola a letra para baixo":"próxima música";
-      const back=pedalMode==="scroll"?"rola a letra para cima":"música anterior";
+      const fwd=pedalMode==="scroll"?"rola a letra para baixo (no fim da música, mais um toque passa pra próxima)":"próxima música";
+      const back=pedalMode==="scroll"?"rola a letra para cima (no início, volta pra anterior)":"música anterior";
       const map={"PageDown":"Pedal: PageDown — "+fwd,"ArrowRight":"Pedal: seta para a direita — "+fwd,
         "ArrowDown":"Pedal: seta para baixo — "+fwd," ":"Pedal: Espaço — "+fwd,
         "Enter":"Pedal: Enter — "+fwd,"PageUp":"Pedal: PageUp — "+back,
