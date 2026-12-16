@@ -43,13 +43,29 @@ label{font-size:13px;color:var(--muted)}
 #stageBody{flex:1;overflow-y:auto;overflow-x:hidden;padding:18px;max-width:100%}
 #stageTitleWrap{color:var(--lyric)}
 #stArtist{color:var(--muted)}
+/* tela cheia: controles ocultos; tocar no meio da tela mostra por alguns segundos */
 #stage.pseudo #stageBar,#stage.pseudo #stageFoot{display:none}
+#stage.pseudo.showControls #stageBar{display:flex;position:absolute;top:0;left:0;right:0;z-index:45;background:rgba(23,18,8,.94)}
+#stage.pseudo.showControls #stageFoot{display:flex;position:absolute;bottom:0;left:0;right:0;z-index:45;background:rgba(23,18,8,.94)}
 #stageFoot{display:flex;justify-content:space-between;gap:8px;padding:10px;background:#171208;border-top:1px solid var(--line);align-items:center}
-#exitFs{display:none;position:fixed;right:12px;top:12px;z-index:40}
-#stage.pseudo #exitFs{display:block}
+#exitFs{display:none;position:fixed;right:12px;bottom:84px;z-index:46;min-height:48px}
+#stage.pseudo.showControls #exitFs{display:block}
+#stageInner{margin:0 auto;max-width:100%}
 .edge{position:fixed;top:15%;bottom:15%;width:12%;z-index:35;background:transparent}
 #edgeL{left:0}#edgeR{right:0}
 #colors{z-index:50}
+#limit{z-index:55}
+.limitRow{align-items:center}
+.limitRow input{width:110px;flex:none;text-align:center;font-size:22px;font-weight:800;margin:5px 0}
+.limitStep{min-width:56px;min-height:56px;font-size:26px}
+.limitPct{font-size:22px;font-weight:800}
+.limitPreset{min-height:48px}
+.limitPreset.sel{background:linear-gradient(180deg,var(--accent2),var(--accent));color:var(--on-accent);border-color:var(--accent2)}
+.formatRow{margin:6px 0}
+.formatBtn{min-height:48px;flex:1;min-width:130px}
+.formatBtn.sel{background:linear-gradient(180deg,var(--accent2),var(--accent));color:var(--on-accent);border-color:var(--accent2)}
+#edPreviewWrap{overflow:hidden}
+#edPreviewFrame{transform-origin:top left}
 
 /* ---- cores ---- */
 .swatches{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0 14px}

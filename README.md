@@ -102,10 +102,12 @@ ela contém os hashes das senhas).
 ## O que tem
 Tela inicial Palco Livre, repertório, listas de show, palco livre (todo o
 repertório em ordem), tela do pedal com instruções e teste, modo palco com
-tela cheia, avanço por pedal (PageDown/PageUp/setas), teclado e toque,
-tamanho da letra, transposição de tom, formatação de letra/cifras
-preservada ao colar, exportar/importar JSON e sincronização automática
-entre aparelhos logados.
+tela cheia (controles ocultos; toque no meio da tela para mostrar),
+limitador de tela digitável, prévia da edição por formato de aparelho
+(celular/tablet/notebook/computador), avanço por pedal
+(PageDown/PageUp/setas), teclado e toque, tamanho da letra, transposição
+de tom, formatação de letra/cifras preservada ao colar, exportar/importar
+JSON e sincronização automática entre aparelhos logados.
 
 ## Atualizar uma versão já publicada (GitHub + Render)
 Descompacte o zip novo, no repositório do GitHub use **Add file → Upload
@@ -135,3 +137,27 @@ antes de atualizar; se apagar, crie a conta de novo (ela já vem com as
   "Continuar conectado neste aparelho", código de recuperação para trocar
   a senha esquecida (sem e-mail/SMS) e tela **Minha conta** para gerar um
   código novo.
+
+## Novidades da v5 (observações do Adriano, 16/12)
+- **Botão de sair da tela cheia oculto**: no modo palco em tela cheia, a
+  barra de controles e o botão "Sair da tela cheia" ficam ocultos, só a
+  letra na tela. Toque (ou clique) no meio da tela para mostrar os botões;
+  eles somem de novo sozinhos depois de alguns segundos. No computador, a
+  tecla Esc continua saindo da tela cheia. Pedal e toque nas bordas para
+  avançar/voltar funcionam igual, sem fazer os botões aparecerem.
+- **Limitador de tela digitável**: no palco, o botão **Limite de tela**
+  (também dentro do painel Cores) abre um campo para digitar quantos por
+  cento da largura da tela a letra pode usar, de 50% a 100%, com botões
+  −/+ e atalhos 70%, 80%, 90% e "Tela toda (100%)". O padrão é 100%
+  (tela toda). Em notebook e computador, um limite menor deixa a letra
+  mais no meio e mais fácil de ler; a quebra das linhas respeita o limite
+  e a escolha fica guardada no aparelho.
+- **Prévia por formato na edição**: ao editar ou criar uma música, os
+  botões **Celular / Tablet / Notebook / Computador** mostram a prévia
+  ("como vai aparecer no palco") na largura típica de cada aparelho
+  (aprox. 390, 820, 1280 e 1600 px), para conferir como a letra e as
+  cifras quebram em cada formato antes de salvar. Formatos maiores que a
+  tela atual aparecem reduzidos só para caber, com a mesma quebra. Trocar
+  o formato da prévia não altera a letra/cifra salva — o conteúdo continua
+  exatamente como foi colado. A escolha do formato fica guardada no
+  aparelho.

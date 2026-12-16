@@ -40,6 +40,63 @@ function applyTheme(){
 }
 function openColors(){$("colors").classList.remove("hidden");applyTheme();}
 
+// ---- limitador de tela: largura útil da letra no palco (50% a 100%) ----
+const LIMIT_KEY="palco_livre_limite_v1", FORMAT_KEY="palco_livre_formato_previa";
+let screenLimit=100;
+try{const v=parseInt(storeGet(LIMIT_KEY),10);if(v>=50&&v<=100)screenLimit=v;}catch(e){}
+function applyScreenLimit(updateInput){
+  const inner=$("stageInner");if(inner)inner.style.width=screenLimit+"%";
+  const btn=$("stLimit");if(btn)btn.textContent="Limite de tela: "+screenLimit+"%";
+  if(updateInput!==false){const inp=$("limitInput");if(inp)inp.value=screenLimit;}
+  const info=$("limitInfo");
+  if(info)info.textContent=screenLimit>=100
+    ?"Agora a letra usa a tela toda (100%)."
+    :"Agora a letra usa "+screenLimit+"% da largura da tela, no meio da tela.";
+  document.querySelectorAll(".limitPreset").forEach(b=>
+    b.classList.toggle("sel",parseInt(b.dataset.limit,10)===screenLimit));
+}
+function setScreenLimit(v,updateInput){
+  v=Math.round(Number(v));if(!isFinite(v))return;
+  screenLimit=Math.max(50,Math.min(100,v));
+  storeSet(LIMIT_KEY,String(screenLimit));
+  applyScreenLimit(updateInput);
+  if($("stage").classList.contains("open"))showStage(true);
+  if(!$("editor").classList.contains("hidden"))paintPreview();
+}
+function openLimit(){applyScreenLimit(true);$("limit").classList.remove("hidden");}
+
+// ---- prévia do editor por formato de aparelho ----
+const PREVIEW_FORMATS={
+  celular:{label:"Celular",width:390},
+  tablet:{label:"Tablet",width:820},
+  notebook:{label:"Notebook",width:1280},
+  computador:{label:"Computador",width:1600}
+};
+let previewFormat=storeGet(FORMAT_KEY);
+if(!PREVIEW_FORMATS[previewFormat])previewFormat="celular";
+function syncFormatButtons(){
+  document.querySelectorAll(".formatBtn").forEach(b=>{
+    const sel=b.dataset.format===previewFormat;
+    b.classList.toggle("sel",sel);b.setAttribute("aria-pressed",sel?"true":"false");});
+}
+function paintPreview(){
+  const wrap=$("edPreviewWrap"),frame=$("edPreviewFrame"),el=$("edPreview");
+  if(!wrap||!frame||!el)return;
+  const fmt=PREVIEW_FORMATS[previewFormat];
+  const effW=Math.max(160,Math.round(fmt.width*screenLimit/100));
+  frame.style.width=effW+"px";
+  paintSong(el,$("fBody").value,fontSize);
+  const avail=Math.max(160,(wrap.clientWidth||360)-24);
+  const scale=Math.min(1,avail/effW);
+  frame.style.transform=scale<1?"scale("+scale+")":"";
+  wrap.style.height=scale<1?Math.ceil((frame.offsetHeight||0)*scale+24)+"px":"";
+  const info=$("formatInfo");
+  if(info)info.textContent="Prévia no formato "+fmt.label+" (tela de ±"+fmt.width+" px"+
+    (screenLimit<100?", com o limite de tela de "+screenLimit+"%":"")+")"+
+    (scale<1?" — reduzida aqui só para caber na tela, a quebra da letra é a mesma.":".");
+  syncFormatButtons();
+}
+
 // ---- transposição: só linhas predominantemente de acordes ----
 const NOTES=["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
 const FLAT={Db:"C#",Eb:"D#",Gb:"F#",Ab:"G#",Bb:"A#"};
@@ -246,11 +303,11 @@ window.editSong=id=>{editingId=id;const s=id?songById(id):{title:"",artist:"",mu
   $("edTitle").textContent=id?"Editar música":"Nova música";$("fTitle").value=s.title;$("fArtist").value=s.artist;
   $("fKey").value=s.musicalKey||"";$("fNotes").value=s.notes||"";$("fBody").value=s.body||"";
   $("btnDelete").classList.toggle("hidden",!id);$("editor").classList.remove("hidden");
-  paintSong($("edPreview"),$("fBody").value,15);};
+  paintPreview();};
 $("btnNew").onclick=()=>window.editSong(null);
 $("btnCancel").onclick=()=>$("editor").classList.add("hidden");
 $("edBack").onclick=()=>$("editor").classList.add("hidden");
-$("fBody").oninput=()=>paintSong($("edPreview"),$("fBody").value,15);
+$("fBody").oninput=()=>paintPreview();
 $("btnSave").onclick=()=>{const data={title:$("fTitle").value.trim()||"Sem título",artist:$("fArtist").value.trim(),
   musicalKey:$("fKey").value.trim(),notes:$("fNotes").value.trim(),body:$("fBody").value};
   if(editingId)Object.assign(songById(editingId),data);else lib.songs.push({id:uid(),...data});
@@ -276,7 +333,8 @@ window.openStageList=id=>{const l=lib.setlists.find(x=>x.id===id);
   window.openStage(l.songIds.slice(),0,"lists");};
 window.openStage=(ids,idx,origin)=>{stageIds=ids.filter(id=>songById(id));stageIdx=idx;transpose=0;
   stageOrigin=origin||currentView||"home";
-  $("stage").classList.add("open");showStage();};
+  $("stage").classList.remove("pseudo");hideStageControls();
+  $("stage").classList.add("open");applyScreenLimit(true);showStage();};
 let scrollGuardUntil=0,scrollTarget=null,scrollDir=0;
 function showStage(keepScroll){const s=songById(stageIds[stageIdx]);if(!s)return;
   if(!keepScroll){scrollGuardUntil=0;scrollTarget=null;}
@@ -342,16 +400,59 @@ window.addEventListener("resize",()=>{
   resizeTimer=setTimeout(()=>{
     if($("stage").classList.contains("open"))showStage(true);
     if(currentView==="song")fillSongView();
-    if(!$("editor").classList.contains("hidden"))paintSong($("edPreview"),$("fBody").value,15);
+    if(!$("editor").classList.contains("hidden"))paintPreview();
     if(!$("colors").classList.contains("hidden"))applyTheme();
   },150);
 });
-function exitFs(){$("stage").classList.remove("pseudo");if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});}
-$("btnFs").onclick=async()=>{$("stage").classList.add("pseudo");
-  try{await document.documentElement.requestFullscreen();}catch(e){/* pseudo tela cheia já aplicada */}};
+// ---- tela cheia: botão e controles ocultos; toque no meio mostra por 4s ----
+let controlsTimer=null;
+function hideStageControls(){
+  $("stage").classList.remove("showControls");
+  if(controlsTimer){clearTimeout(controlsTimer);controlsTimer=null;}
+}
+function showStageControls(){
+  if(!$("stage").classList.contains("pseudo"))return;
+  $("stage").classList.add("showControls");
+  if(controlsTimer)clearTimeout(controlsTimer);
+  controlsTimer=setTimeout(hideStageControls,4000);
+}
+$("stageBody").addEventListener("click",()=>{
+  if($("stage").classList.contains("pseudo"))showStageControls();
+});
+["stageBar","stageFoot"].forEach(id=>{
+  const el=$(id);if(el)el.addEventListener("click",()=>{
+    if($("stage").classList.contains("pseudo"))showStageControls();});
+});
+function exitFs(){hideStageControls();$("stage").classList.remove("pseudo");
+  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+  if($("stage").classList.contains("open"))showStage(true);}
+$("btnFs").onclick=async()=>{$("stage").classList.add("pseudo");hideStageControls();
+  toast("Tela cheia: toque no meio da tela para mostrar os botões");
+  try{await document.documentElement.requestFullscreen();}catch(e){/* pseudo tela cheia já aplicada */}
+  showStage(true);};
 $("exitFs").onclick=exitFs;
+// ---- limitador de tela e formato da prévia: botões ----
+$("stLimit").onclick=openLimit;
+$("limitFromColors").onclick=openLimit;
+$("limitBack").onclick=()=>$("limit").classList.add("hidden");
+$("limitMinus").onclick=()=>setScreenLimit(screenLimit-5,true);
+$("limitPlus").onclick=()=>setScreenLimit(screenLimit+5,true);
+document.querySelectorAll(".limitPreset").forEach(b=>{
+  b.onclick=()=>setScreenLimit(parseInt(b.dataset.limit,10),true);});
+$("limitInput").addEventListener("input",e=>{
+  const v=parseInt(e.target.value,10);
+  if(v>=50&&v<=100)setScreenLimit(v,false);});
+$("limitInput").addEventListener("change",e=>setScreenLimit(e.target.value,true));
+document.querySelectorAll(".formatBtn").forEach(b=>{
+  b.onclick=()=>{previewFormat=b.dataset.format;
+    storeSet(FORMAT_KEY,previewFormat);paintPreview();};});
 $("stClose").onclick=()=>{exitFs();$("stage").classList.remove("open");showView(stageOrigin||"home");};
 document.addEventListener("keydown",e=>{
+  // com Cores/Limite de tela abertos, o pedal não mexe na música atrás do painel
+  if(!$("limit").classList.contains("hidden")||!$("colors").classList.contains("hidden")){
+    if(e.key==="Escape"){$("limit").classList.add("hidden");$("colors").classList.add("hidden");}
+    return;
+  }
   if(!$("stage").classList.contains("open")){
     // tela Pedal: teste ao vivo do que o pedal envia
     if(currentView==="pedal"&&$("editor").classList.contains("hidden")&&$("login").classList.contains("hidden")){
@@ -468,5 +569,5 @@ if(window.APP_MODE==="server"){
 if(window.APP_MODE==="offline"&&"serviceWorker" in navigator&&location.protocol.startsWith("http")){
   navigator.serviceWorker.register("sw.js").catch(()=>{});
 }
-buildSwatches();applyTheme();syncPedalModeUI();
+buildSwatches();applyTheme();syncPedalModeUI();applyScreenLimit(true);syncFormatButtons();
 loadLib();
