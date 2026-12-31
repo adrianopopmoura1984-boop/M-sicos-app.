@@ -1,4 +1,6 @@
-// Palco Livre — servidor com login e sincronização
+// Palco Livre v7 — servidor com login, sincronização e marcador de versão
+// do repertório (o backup que protege contra o disco temporário fica no
+// aparelho, em public/backup.js; aqui a versão evita sobrescrita antiga).
 // Sem dependências externas: só Node.js (>=18).
 const http=require("http"),fs=require("fs"),path=require("path"),crypto=require("crypto");
 const PORT=process.env.PORT||3000;
@@ -39,6 +41,9 @@ function setRecoveryCode(user){const code=genRecoveryCode();
   const salt=crypto.randomBytes(16).toString("hex");
   user.recovery={salt,hash:hashPass(normCode(code),salt),createdAt:new Date().toISOString()};
   return code;}
+function libMeta(user){const m=user&&user.libraryMeta;
+  return{version:m&&typeof m.version==="number"?m.version:0,
+    updatedAt:m?m.updatedAt||null:null};}
 function accountInfo(user){const r=user&&user.recovery;
   return{hasRecoveryCode:!!(r&&r.hash),recoveryCodeCreatedAt:r?r.createdAt||null:null};}
 // freio simples contra tentativas repetidas de recuperação
@@ -59,17 +64,17 @@ const server=http.createServer(async(req,res)=>{
       if(!password||password.length<6)return send(res,400,{error:"A senha precisa ter pelo menos 6 caracteres."});
       if(db.users[em])return send(res,409,{error:"Já existe conta com este e-mail. Use Entrar."});
       const salt=crypto.randomBytes(16).toString("hex");
-      db.users[em]={salt,hash:hashPass(password,salt),library:seedLibrary(),createdAt:new Date().toISOString()};
+      db.users[em]={salt,hash:hashPass(password,salt),library:seedLibrary(),libraryMeta:{version:0,updatedAt:new Date().toISOString()},createdAt:new Date().toISOString()};
       const recoveryCode=setRecoveryCode(db.users[em]);
       const cookie=newSession(res,em,remember);
-      return send(res,201,{email:em,library:db.users[em].library,recoveryCode,
+      return send(res,201,{email:em,library:db.users[em].library,meta:libMeta(db.users[em]),recoveryCode,
         account:accountInfo(db.users[em])},{"Set-Cookie":cookie});}
     if(p==="/api/login"&&req.method==="POST"){const{email,password,remember}=await body(req);
       const em=String(email||"").trim().toLowerCase();const u=db.users[em];
       if(!u||!eqHex(hashPass(String(password||""),u.salt),u.hash))
         return send(res,401,{error:"E-mail ou senha incorretos."});
       const cookie=newSession(res,em,remember);
-      return send(res,200,{email:em,library:u.library,account:accountInfo(u)},{"Set-Cookie":cookie});}
+      return send(res,200,{email:em,library:u.library,meta:libMeta(u),account:accountInfo(u)},{"Set-Cookie":cookie});}
     if(p==="/api/recovery/reset"&&req.method==="POST"){
       const{email,code,newPassword}=await body(req);
       const em=String(email||"").trim().toLowerCase();
@@ -102,14 +107,25 @@ const server=http.createServer(async(req,res)=>{
       return send(res,200,{ok:true},{"Set-Cookie":"sess=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax"});}
     if(p==="/api/me"&&req.method==="GET"){const em=sessionUser(req);
       if(!em||!db.users[em])return send(res,401,{error:"Não logado."});
-      return send(res,200,{email:em,library:db.users[em].library,account:accountInfo(db.users[em])});}
+      return send(res,200,{email:em,library:db.users[em].library,meta:libMeta(db.users[em]),account:accountInfo(db.users[em])});}
     if(p==="/api/library"&&req.method==="PUT"){const em=sessionUser(req);
       if(!em)return send(res,401,{error:"Não logado."});
       const lib=await body(req);
       if(!Array.isArray(lib.songs)||!Array.isArray(lib.setlists))
         return send(res,400,{error:"Formato inválido."});
-      db.users[em].library={songs:lib.songs,setlists:lib.setlists};persist();
-      return send(res,200,{ok:true,songs:lib.songs.length});}
+      const u=db.users[em];if(!u)return send(res,401,{error:"Não logado."});
+      const incoming=lib.meta&&typeof lib.meta.version==="number"?lib.meta.version:null;
+      const current=libMeta(u).version;
+      // versão antiga tentando sobrescrever versão nova (ex.: aparelho que
+      // ficou para trás): recusa e devolve a biblioteca atual para ele adotar.
+      if(incoming!==null&&incoming<current)
+        return send(res,409,{error:"Versão antiga do repertório.",library:u.library,meta:libMeta(u)});
+      u.library={songs:lib.songs,setlists:lib.setlists};
+      u.libraryMeta={version:incoming!==null?incoming:current,
+        updatedAt:new Date().toISOString()};
+      persist();
+      return send(res,200,{ok:true,songs:lib.songs.length,meta:libMeta(u)});}
+    if(p==="/api/version"&&req.method==="GET")return send(res,200,{app:"Palco Livre",version:7});
     if(p.startsWith("/api/"))return send(res,404,{error:"Não encontrado."});
     // arquivos estáticos
     let file=p==="/"?"index.html":p.slice(1);
@@ -117,7 +133,7 @@ const server=http.createServer(async(req,res)=>{
     const full=path.join(PUB,file);
     if(!full.startsWith(PUB)||!fs.existsSync(full)||fs.statSync(full).isDirectory()){
       res.writeHead(404,{"Content-Type":"text/plain; charset=utf-8"});return res.end("Não encontrado");}
-    res.writeHead(200,{"Content-Type":TYPES[path.extname(full)]||"application/octet-stream"});
+    res.writeHead(200,{"Content-Type":TYPES[path.extname(full)]||"application/octet-stream","Cache-Control":"no-cache"});
     fs.createReadStream(full).pipe(res);
   }catch(e){console.error(e);send(res,500,{error:"Erro no servidor."});}
 });

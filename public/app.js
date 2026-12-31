@@ -1,11 +1,13 @@
 
 const $=id=>document.getElementById(id);
 let lib=JSON.parse(JSON.stringify(window.SEED));
-let editingId=null, currentListId=null, stageIds=[], stageIdx=0, fontSize=24, transpose=0, saveTimer=null;
+let editingId=null, currentListId=null, stageIds=[], stageIdx=0, fontSize=24, transpose=0, capo=0, saveTimer=null;
+let songTranspose=0, songCapo=0;
 let currentView='home', stageOrigin='home', navStack=[], viewSongId=null;
 let accountEmail='', accountState=null;
 const uid=()=> 'x'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
-function toast(m){const t=$("toast");t.textContent=m;t.style.display="block";setTimeout(()=>t.style.display="none",2600);}
+let toastTimer=null;
+function toast(m,ms){const t=$("toast");t.textContent=m;t.style.display="block";clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.style.display="none",ms||2600);}
 function esc(s){return String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
 
 // ---- armazenamento no aparelho (cores / modo do pedal), tolerante a bloqueio ----
@@ -116,9 +118,21 @@ function transposeBody(body,s){
     if(!toks.length) return line;
     const chords=toks.filter(t=>isChordTok(t)).length;
     if(chords/toks.length<0.6) return line;
-    return line.replace(/\S+/g,t=>isChordTok(t)?transposeChord(t,s):t);
+    // mantém cada acorde na mesma coluna (sobre a mesma sílaba):
+    // se o acorde novo é mais curto, completa com espaços; se é mais
+    // longo, só empurra o seguinte quando não cabe no espaço que havia.
+    let out="";
+    for(const m of line.matchAll(/\S+/g)){
+      const tok=isChordTok(m[0])?transposeChord(m[0],s):m[0];
+      if(out.length<m.index)out+=" ".repeat(m.index-out.length);
+      else if(out.length&&!out.endsWith(" "))out+=" ";
+      out+=tok;
+    }
+    return out;
   }).join("\n");
 }
+function capoLabel(c){return c===0?"Capo: sem":("Capo: "+c+"ª casa");}
+function tomLabel(t){return "Tom "+(t>0?"+"+t:t);}
 
 // ---- letra/cifras sem passar da tela: quebra pareada cifra+letra ----
 let measureCtx=null;
@@ -191,7 +205,53 @@ function paintSong(el,body,fontSize){
   el.style.fontSize=fontSize+"px";
   el.innerHTML=renderSongHTML(body,w,fontSize);
 }
-// ---- persistência ----
+// ---- persistência + backup local neste aparelho (v7) ----
+// O disco do servidor gratuito é temporário e o repertório já voltou de 7
+// para 4 músicas mais de uma vez. Por isso este aparelho guarda uma cópia
+// completa do repertório (por conta) e, se o servidor devolver menos
+// músicas/versão mais antiga, restaura a cópia e envia de volta sozinho.
+let libVersion=0, libDirty=false;
+const BACKUP_PREFIX="palco_livre_backup_v1:";
+function backupKey(){return BACKUP_PREFIX+(accountEmail||"sem-conta");}
+function readBackup(){
+  try{const b=JSON.parse(storeGet(backupKey())||"null");
+    return window.PalcoBackup.validBackup(b)?b:null;}catch(e){return null;}
+}
+function writeBackup(){
+  if(window.APP_MODE!=="server"||!accountEmail)return;
+  const b=window.PalcoBackup.makeBackup(lib,libVersion);
+  storeSet(backupKey(),JSON.stringify(b));
+}
+async function pushLib(keepalive){
+  const r=await fetch("/api/library",{method:"PUT",keepalive:!!keepalive,
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({songs:lib.songs,setlists:lib.setlists,
+      meta:{version:libVersion,updatedAt:new Date().toISOString()}})});
+  if(r.ok){libDirty=false;return true;}
+  if(r.status===409){ // outro aparelho salvou versão mais nova: adota a dele
+    const d=await r.json().catch(()=>null);
+    if(d&&d.library)adoptLibrary(d.library,d.meta,"conflito");
+  }
+  return false;
+}
+// Recebe a biblioteca do servidor sem nunca perder músicas para um
+// servidor que voltou no tempo. Retorna true se restaurou do backup.
+function adoptLibrary(serverLib,serverMeta,source){
+  if(!window.PalcoBackup.validLib(serverLib))return false;
+  const backup=readBackup();
+  const decision=window.PalcoBackup.decide(serverLib,serverMeta,backup);
+  lib=decision.library;libVersion=decision.version;
+  if(decision.writeBackup)writeBackup();
+  if(decision.action==="restore"){
+    libDirty=true;
+    pushLib().then(ok=>{
+      if(ok)toast("Repertório restaurado da cópia deste aparelho ("+lib.songs.length+" músicas)",6000);
+    }).catch(()=>{});
+    render();
+    return true;
+  }
+  return false;
+}
 async function loadLib(){
   if(window.APP_MODE==="offline"){
     try{const raw=localStorage.getItem("musicos_offline_v1"); if(raw) lib=JSON.parse(raw); else saveLib(true);}catch(e){}
@@ -199,7 +259,11 @@ async function loadLib(){
     render();showView("home");
   }else{
     $("modeLabel").textContent="Repertório e pedal";
-    const r=await fetch("/api/me"); if(r.ok){const d=await r.json(); lib=d.library; updateAccount(d); $("btnLogout").classList.remove("hidden"); $("btnAccount").classList.remove("hidden"); render(); showView("home");}
+    const r=await fetch("/api/me");
+    if(r.ok){const d=await r.json();updateAccount(d);
+      adoptLibrary(d.library,d.meta,"abrir");
+      $("btnLogout").classList.remove("hidden");$("btnAccount").classList.remove("hidden");
+      render();showView("home");}
     else $("login").classList.remove("hidden");
   }
 }
@@ -208,12 +272,29 @@ function saveLib(silent){
     try{localStorage.setItem("musicos_offline_v1",JSON.stringify(lib)); if(!silent)toast("Música salva neste aparelho");}catch(e){toast("Não foi possível salvar neste navegador");}
     return;
   }
+  // alteração do usuário (inclui excluir de propósito e importar JSON):
+  // sobe a versão e grava o backup local na hora, antes de falar com o servidor.
+  const backup=readBackup();
+  libVersion=Math.max(libVersion,backup?backup.version:0)+1;
+  libDirty=true;writeBackup();
   clearTimeout(saveTimer);
   saveTimer=setTimeout(async()=>{
-    const r=await fetch("/api/library",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(lib)});
-    toast(r.ok?"Música salva no servidor":"Erro ao salvar no servidor");
+    try{const ok=await pushLib();
+      toast(ok?"Música salva no servidor":"Guardado neste aparelho; o servidor não respondeu agora",ok?2600:5000);
+    }catch(e){toast("Guardado neste aparelho; sem internet para salvar no servidor agora",5000);}
   },300);
 }
+// sair do aplicativo (ou fechar a aba) no meio do show não perde nada:
+// o backup local já está gravado e tentamos enviar o que faltar.
+function flushLib(){
+  if(window.APP_MODE!=="server"||!libDirty||!accountEmail)return;
+  clearTimeout(saveTimer);
+  pushLib(true).catch(()=>{});
+}
+window.addEventListener("pagehide",flushLib);
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState==="hidden")flushLib();
+});
 // ---- render ----
 function songById(id){return lib.songs.find(s=>s.id===id);}
 function render(){
@@ -273,9 +354,17 @@ function fillSongView(){
   const s=songById(viewSongId);if(!s)return;
   $("songTitle").textContent=s.title;
   $("songArtist").textContent=s.artist+(s.musicalKey?" • Tom "+s.musicalKey:"")+(s.notes?" • "+s.notes:"");
-  paintSong($("songBody"),s.body||"",17);
+  // tom/capotraste só mudam a exibição: o texto salvo não é alterado.
+  // Capo na casa N baixa as formas em N semitons, pra soar no mesmo tom.
+  paintSong($("songBody"),transposeBody(s.body||"",songTranspose-songCapo),17);
+  $("songTrLabel").textContent=tomLabel(songTranspose);
+  $("songCapoLabel").textContent=capoLabel(songCapo);
 }
-window.openSong=id=>{viewSongId=id;goView("song");fillSongView();};
+window.openSong=id=>{viewSongId=id;songTranspose=0;songCapo=0;goView("song");fillSongView();};
+$("songTrPlus").onclick=()=>{songTranspose=Math.min(11,songTranspose+1);fillSongView();};
+$("songTrMinus").onclick=()=>{songTranspose=Math.max(-11,songTranspose-1);fillSongView();};
+$("songCapoPlus").onclick=()=>{songCapo=Math.min(7,songCapo+1);fillSongView();};
+$("songCapoMinus").onclick=()=>{songCapo=Math.max(0,songCapo-1);fillSongView();};
 
 $("btnHome").onclick=()=>{navStack=[];showView("home");};
 $("btnBack").onclick=goBack;
@@ -326,12 +415,12 @@ $("btnExport").onclick=()=>{const a=document.createElement("a");
   a.href=URL.createObjectURL(new Blob([JSON.stringify(lib,null,2)],{type:"application/json"}));
   a.download="repertorio-musicos.json";a.click();};
 $("fileImport").onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{const d=JSON.parse(t);
-  if(!Array.isArray(d.songs))throw 0;lib=d;saveLib();render();toast("Repertório importado");}catch(_){toast("Arquivo inválido");}});};
+  if(!Array.isArray(d.songs))throw 0;if(!Array.isArray(d.setlists))d.setlists=[];lib={songs:d.songs,setlists:d.setlists};saveLib();render();toast("Repertório importado");}catch(_){toast("Arquivo inválido");}});};
 // ---- palco ----
 window.openStageList=id=>{const l=lib.setlists.find(x=>x.id===id);
   if(!l||!l.songIds.length)return toast("Esta lista está vazia — adicione músicas em Montar");
   window.openStage(l.songIds.slice(),0,"lists");};
-window.openStage=(ids,idx,origin)=>{stageIds=ids.filter(id=>songById(id));stageIdx=idx;transpose=0;
+window.openStage=(ids,idx,origin)=>{stageIds=ids.filter(id=>songById(id));stageIdx=idx;transpose=0;capo=0;
   stageOrigin=origin||currentView||"home";
   $("stage").classList.remove("pseudo");hideStageControls();
   $("stage").classList.add("open");applyScreenLimit(true);showStage();};
@@ -342,15 +431,16 @@ function showStage(keepScroll){const s=songById(stageIds[stageIdx]);if(!s)return
   $("stPos").textContent=(stageIdx+1)+"/"+stageIds.length+" • "+s.title;
   $("stTitle").textContent=s.title;
   $("stArtist").textContent=s.artist+(s.musicalKey?" • Tom "+s.musicalKey:"")+(s.notes?" • "+s.notes:"");
-  paintSong($("stBody"),transposeBody(s.body||"",transpose),fontSize);$("trLabel").textContent="Tom "+(transpose>0?"+"+transpose:transpose);
+  paintSong($("stBody"),transposeBody(s.body||"",transpose-capo),fontSize);$("trLabel").textContent=tomLabel(transpose);$("capoLabel").textContent=capoLabel(capo);
   const nx=songById(stageIds[stageIdx+1]);$("stNext").textContent=nx?"A seguir: "+nx.title:"Última música";
   $("stageBody").scrollTop=keepScroll?prevScroll:0;}
-function stageGo(d){const n=stageIdx+d;if(n<0||n>=stageIds.length)return;stageIdx=n;transpose=0;showStage();}
+function stageGo(d){const n=stageIdx+d;if(n<0||n>=stageIds.length)return;stageIdx=n;transpose=0;capo=0;showStage();}
 $("stNextBtn").onclick=()=>stageGo(1);$("stPrev").onclick=()=>stageGo(-1);
 $("edgeR").onclick=()=>stageGo(1);$("edgeL").onclick=()=>stageGo(-1);
 $("fontPlus").onclick=()=>{fontSize=Math.min(44,fontSize+2);showStage(true);};
 $("fontMinus").onclick=()=>{fontSize=Math.max(13,fontSize-2);showStage(true);};
-$("trPlus").onclick=()=>{transpose++;showStage(true);};$("trMinus").onclick=()=>{transpose--;showStage(true);};
+$("trPlus").onclick=()=>{transpose=Math.min(11,transpose+1);showStage(true);};$("trMinus").onclick=()=>{transpose=Math.max(-11,transpose-1);showStage(true);};
+$("capoPlus").onclick=()=>{capo=Math.min(7,capo+1);showStage(true);};$("capoMinus").onclick=()=>{capo=Math.max(0,capo-1);showStage(true);};
 
 // ---- modo do pedal: próxima música ou rolagem da letra ----
 let pedalMode=storeGet(PEDAL_KEY)==="scroll"?"scroll":"next";
@@ -526,7 +616,7 @@ async function auth(path){const r=await fetch(path,{method:"POST",headers:{"Cont
     remember:$("remember").checked})});
   const d=await r.json().catch(()=>({}));
   if(!r.ok){$("loginErr").textContent=d.error||"Não foi possível entrar.";return;}
-  lib=d.library;updateAccount(d);
+  updateAccount(d);adoptLibrary(d.library,d.meta,"login");
   $("login").classList.add("hidden");$("btnLogout").classList.remove("hidden");
   $("btnAccount").classList.remove("hidden");render();showView("home");toast("Login feito");
   if(d.recoveryCode)showRecoveryCode(d.recoveryCode);}
@@ -563,7 +653,7 @@ if(window.APP_MODE==="server"){
   setInterval(async()=>{ // sincroniza com o outro aparelho
     if(!$("editor").classList.contains("hidden")||$("stage").classList.contains("open"))return;
     const r=await fetch("/api/me");if(r.ok){const d=await r.json();updateAccount(d);
-      if(JSON.stringify(d.library)!==JSON.stringify(lib)){lib=d.library;render();}}
+      if(JSON.stringify(d.library)!==JSON.stringify(lib)){adoptLibrary(d.library,d.meta,"sync");render();}}
   },15000);
 }
 if(window.APP_MODE==="offline"&&"serviceWorker" in navigator&&location.protocol.startsWith("http")){

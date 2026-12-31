@@ -161,3 +161,27 @@ antes de atualizar; se apagar, crie a conta de novo (ela já vem com as
   o formato da prévia não altera a letra/cifra salva — o conteúdo continua
   exatamente como foi colado. A escolha do formato fica guardada no
   aparelho.
+
+
+## Novidades da v7 (repertório não some mais, 31/12/2026)
+O disco gratuito do Render é temporário e o repertório voltou de 7 para as
+4 músicas originais mais de uma vez (17, 18 e 31/12). A v7 resolve sem
+custo e sem conta nova, com **backup automático neste aparelho**:
+- Toda vez que o repertório é carregado, salvo ou importado, o aplicativo
+  guarda uma cópia completa no próprio celular/computador (por conta, com
+  data/hora, contagem de músicas e um marcador de versão).
+- Ao abrir/entrar, se o servidor devolver menos músicas ou uma versão mais
+  antiga que a cópia deste aparelho, o aplicativo restaura a cópia sozinho,
+  envia de volta ao servidor e avisa: "Repertório restaurado da cópia
+  deste aparelho". Sair do aplicativo no meio do show e reabrir mantém as
+  músicas.
+- Excluir uma música de propósito continua funcionando: a exclusão sobe a
+  versão, então ela não volta — nem neste aparelho, nem no outro.
+- O servidor recusa sobrescrita com versão antiga (aparelho atrasado) e
+  devolve a biblioteca atual para ele adotar.
+- Exportar/importar JSON continua igual. A cópia de cada aparelho protege
+  aquele aparelho: se o servidor apagar tudo e o celular também for trocado
+  sem exportar, volta para as 4 originais — por isso o JSON exportado de
+  vez em quando continua sendo a cópia de segurança definitiva.
+- Conferir a versão no ar: abrir `/api/version` no endereço do aplicativo
+  deve responder `{"app":"Palco Livre","version":7}`.
